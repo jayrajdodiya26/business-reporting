@@ -1,0 +1,29 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-2.50.8}
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5683}:5678"
+    environment:
+      N8N_WEBHOOK_URL: http://localhost:${N8N_PORT:-5683}/
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - provider
+  provider:
+    image: node:22-alpine
+    user: node
+    command: ["node", "/app/provider.mjs"]
+    environment:
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.groq.com/openai/v1}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-20b}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - ./src/provider.mjs:/app/provider.mjs:ro
+volumes:
+  n8n_data:

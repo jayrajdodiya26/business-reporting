@@ -1,0 +1,10 @@
+{
+  "from": "2026-12-01",
+  "to": "2026-12-07",
+  "orders": [
+    {"id": "DEMO-1", "date": "2026-12-01", "grossMinor": 139900, "refundedMinor": 0},
+    {"id": "DEMO-2", "date": "2026-12-03", "grossMinor": 100000, "refundedMinor": 20000},
+    {"id": "DEMO-3", "date": "2026-12-07", "grossMinor": 50000, "refundedMinor": 50000},
+    {"id": "DEMO-4", "date": "2026-12-08", "grossMinor": 120000, "refundedMinor": 0}
+  ]
+}

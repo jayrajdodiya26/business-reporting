@@ -1,0 +1,186 @@
+{
+  "name": "Synthetic Business Reporting",
+  "nodes": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "name": "Report Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "business-report",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "818b7cfa-628b-41e3-9e2e-594f2c81e342"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "name": "Calculate KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const payload = $json.body;\nconst invalid = (error) => [{ json: { status: 400, error } }];\nconst minorUnits = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000;\nconst validDate = value => {\n  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const date = new Date(value);\n  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;\n};\n\nif (!payload || typeof payload !== 'object' || !validDate(payload.from) ||\n    !validDate(payload.to) || payload.from > payload.to || !Array.isArray(payload.orders) ||\n    payload.orders.length > 1000) {\n  return invalid('Supply an inclusive YYYY-MM-DD date range and up to 1,000 order records.');\n}\n\nconst seen = new Set();\nlet grossMinor = 0, refundedMinor = 0, orderCount = 0, refundedOrderCount = 0;\nfor (const order of payload.orders) {\n  if (!order || typeof order.id !== 'string' || !/^DEMO-\\d{1,6}$/.test(order.id) ||\n      seen.has(order.id) || !validDate(order.date) ||\n      !minorUnits(order.grossMinor) || !minorUnits(order.refundedMinor) ||\n      order.refundedMinor > order.grossMinor) {\n    return invalid('Use unique DEMO order IDs, valid dates and integer INR paise amounts.');\n  }\n  seen.add(order.id);\n  if (order.date < payload.from || order.date > payload.to) continue;\n  orderCount++;\n  grossMinor += order.grossMinor;\n  refundedMinor += order.refundedMinor;\n  if (order.refundedMinor > 0) refundedOrderCount++;\n}\nconst netMinor = grossMinor - refundedMinor;\nconst metrics = {\n  currency: 'INR', orderCount, refundedOrderCount, grossMinor, refundedMinor, netMinor,\n  averageNetOrderMinor: orderCount ? Math.floor((netMinor + Math.floor(orderCount / 2)) / orderCount) : null,\n  refundedOrderRateBasisPoints: orderCount\n    ? Math.floor((refundedOrderCount * 10_000 + Math.floor(orderCount / 2)) / orderCount)\n    : null,\n};\nreturn [{ json: { status: 200, period: { from: payload.from, to: payload.to }, metrics } }];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "name": "Valid Report",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        455,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid-report",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": 200,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "name": "Generate Optional Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        -110
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://provider:8080/summarize",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.metrics) }}",
+        "options": {
+          "timeout": 6500
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000005",
+      "name": "Return KPIs with Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        930,
+        -110
+      ],
+      "parameters": {
+        "jsCode": "const report = $('Calculate KPIs').first().json;\nconst selected = typeof $json.summary === 'string' && $json.mode === 'llm' && $json.summary.trim().length <= 800;\nconst { orderCount, netMinor, refundedOrderCount } = report.metrics;\nconst fallback = `The selected period includes ${orderCount} orders, ${refundedOrderCount} with refunds, and INR ${(netMinor / 100).toFixed(2)} in net sales.`;\nreturn [{ json: {\n  ...report,\n  summary: selected ? $json.summary.trim() : fallback,\n  summaryMode: selected ? 'llm' : $json.mode === 'offline' ? 'offline' : 'fallback',\n} }];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000006",
+      "name": "Return HTTP Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1160,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Report Intake": {
+      "main": [
+        [
+          {
+            "node": "Calculate KPIs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate KPIs": {
+      "main": [
+        [
+          {
+            "node": "Valid Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Report": {
+      "main": [
+        [
+          {
+            "node": "Generate Optional Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return HTTP Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Optional Summary": {
+      "main": [
+        [
+          {
+            "node": "Return KPIs with Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Return KPIs with Summary": {
+      "main": [
+        [
+          {
+            "node": "Return HTTP Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  }
+}
